@@ -1,0 +1,10 @@
+[project]
+name = "photos-cleanup"
+version = "0.1.0"
+description = "Google Photos Takeout cleanup tool"
+requires-python = ">=3.11"
+dependencies = [
+    "pyyaml",
+    "requests",
+    "playwright",
+]

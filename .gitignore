@@ -1,0 +1,8 @@
+client_secret.json
+credentials.json
+token.json
+immich.key
+*.db
+__pycache__/
+.venv/
+config.yaml
