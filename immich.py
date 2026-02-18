@@ -52,7 +52,11 @@ class ImmichClient:
                 immich_time = datetime.fromisoformat(
                     immich_time_str.replace("Z", "+00:00")
                 )
-                if abs(gp_time - immich_time) <= tolerance:
+                diff_secs = abs((gp_time - immich_time).total_seconds())
+                # Accept exact match within tolerance, or within tolerance of
+                # any whole-hour offset (handles cameras with no timezone in EXIF)
+                remainder = diff_secs % 3600
+                if min(remainder, 3600 - remainder) <= tolerance_seconds:
                     return True
             except ValueError:
                 continue
