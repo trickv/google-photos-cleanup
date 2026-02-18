@@ -45,7 +45,7 @@ class ImmichClient:
         tolerance = timedelta(seconds=tolerance_seconds)
 
         for asset in assets:
-            immich_time_str = asset.get("dateTimeOriginal") or asset.get("createdAt")
+            immich_time_str = asset.get("fileCreatedAt") or asset.get("localDateTime")
             if not immich_time_str:
                 continue
             try:
