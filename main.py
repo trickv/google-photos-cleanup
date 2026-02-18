@@ -128,6 +128,10 @@ def cmd_status(args, config: dict, db: Database):
 
 
 def cmd_verify(args, config: dict, db: Database):
+    if args.reset:
+        log.info("Resetting in_immich flags...")
+        db.reset_in_immich()
+
     immich = ImmichClient(config["immich"], db)
     cutoff = config.get("cutoff_ts", CUTOFF_TS)
     tolerance = config.get("immich_verify", {}).get("timestamp_tolerance_seconds", 5)
@@ -184,7 +188,9 @@ def main():
     subparsers.add_parser("status", help="Show status dashboard")
 
     # verify
-    subparsers.add_parser("verify", help="Verify candidates against Immich")
+    verify_parser = subparsers.add_parser("verify", help="Verify candidates against Immich")
+    verify_parser.add_argument("--reset", action="store_true", default=False,
+                               help="Reset all in_immich flags before verifying")
 
     # upload
     subparsers.add_parser("upload", help="Upload missing photos to Immich")

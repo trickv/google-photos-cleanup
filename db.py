@@ -151,6 +151,11 @@ class Database:
             (cutoff_ts, limit),
         ).fetchall()
 
+    def reset_in_immich(self):
+        """Reset all in_immich flags to NULL so verify starts fresh."""
+        self.db.execute("UPDATE photos SET in_immich = NULL")
+        self.db.commit()
+
     def mark_in_immich(self, photo_id: int, found: bool):
         self.db.execute(
             "UPDATE photos SET in_immich = ? WHERE id = ?",
