@@ -1,0 +1,3 @@
+#!/bin/sh
+DISPLAY=:2 nohup google-chrome --remote-debugging-port=29222 --remote-debugging-address=0.0.0.0 --user-data-dir=/tmp/chrome-2 >/dev/null 2>&1 &
+echo "Chrome started (PID $!)"
