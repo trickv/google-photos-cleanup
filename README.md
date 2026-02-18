@@ -1,67 +1,57 @@
 # Photos Cleanup
 
-Python rewrite of the Google Photos cleanup tools. Finds photos not in any album, optionally verifies they exist in Immich, then deletes them via browser automation.
+Cleans up Google Photos storage by deleting non-album photos that are safely backed up in Immich. Uses Google Takeout archives as the data source (the Photos Library API was deprecated March 2025).
 
 ## Setup
 
 ```bash
-pip install -r requirements.txt
-playwright install chromium
+uv sync
 ```
 
-### Credentials
-
-1. **Google OAuth**: Place `client_secret.json` in this directory (Desktop app type from Google Cloud Console, with Photos Library API enabled)
-2. **Immich**: Edit `config.yaml` with your Immich URL and API key
-3. **config.yaml**: Copy from the template and fill in values
-
-### First-time auth
-
-```bash
-python orchestrator.py scan
-```
-This will open a browser for Google OAuth consent on first run.
+Edit `config.yaml` with your Immich URL and API key.
 
 ## Usage
 
 ```bash
-# Step 1: Scan Google Photos — find all albums, then find dangling photos
-python orchestrator.py scan
+# Step 1: Parse your Takeout archive — builds the photo index
+uv run python main.py scan "/path/to/Takeout/Google Photos"
 
-# Step 2: Verify dangling photos exist in Immich
-python orchestrator.py verify
+# Step 2: Check current state
+uv run python main.py status
 
-# Step 3: Delete (start Chrome with remote debugging first!)
-google-chrome --remote-debugging-port=9222
-python orchestrator.py delete
+# Step 3: Verify deletion candidates exist in Immich
+uv run python main.py verify
 
-# Or run everything:
-python orchestrator.py full
+# Step 4: Upload any photos missing from Immich
+uv run python main.py upload
 
-# Check current state:
-python orchestrator.py status
+# Step 5: Start Chrome with remote debugging, then delete
+vnc/chrome
+uv run python main.py delete --dry-run   # preview first
+uv run python main.py delete             # actually delete
+uv run python main.py delete --limit 100 # delete in batches
 ```
 
 ## Config
 
-See `config.yaml` for all options:
-- Date range filter
-- Parallel deletion tabs (default 3)
-- Dry run mode (default ON)
-- Immich verification toggle
-- Timestamp tolerance for matching
+`config.yaml`:
+- `immich.url` / `immich.api_key` — Immich instance
+- `cutoff_ts` — Unix timestamp of June 1, 2021; photos before this were free storage and are never deleted
+- `deletion.parallel_tabs` — browser tabs for parallel deletion (default 3)
+- `deletion.dry_run` — set to `false` when ready to actually delete
+- `deletion.chrome_remote_port` — Chrome remote debugging port (default 9222)
 
 ## Architecture
 
-- **orchestrator.py** — Main entry point, runs phases in order
-- **google_photos.py** — Google Photos API client (OAuth2, pagination)
-- **immich_client.py** — Immich API client (search by filename/date)
-- **deleter.py** — Playwright browser automation (multi-tab deletion)
-- **cache.py** — SQLite cache for all state (resumable across runs)
+- **main.py** — CLI entry point (`scan`, `status`, `verify`, `upload`, `delete`)
+- **takeout.py** — Parses Takeout sidecar JSONs, classifies folders, deduplicates photos
+- **immich.py** — Immich API client (verify by filename+timestamp, upload)
+- **deleter.py** — Playwright browser automation for deletion
+- **db.py** — SQLite schema and queries
 
 ## Notes
 
-- Google Photos API doesn't support deletion, hence the browser automation
-- All state is in `photos_cleanup.db` (SQLite) — safe to stop and resume
-- Deletion defaults to dry_run=true — set to false in config when ready
-- CSS selectors for album detection may need updating if Google changes their UI
+- All state is in `photos_cleanup.db` — safe to stop and resume at any time
+- Photos in albums are always preserved, regardless of Immich status
+- Photos before June 1, 2021 (free storage era) are never deleted
+- Deletion requires Chrome running with `--remote-debugging-port=9222` and signed into the Google account
