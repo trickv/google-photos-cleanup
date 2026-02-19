@@ -15,7 +15,7 @@ CUTOFF_TS = 1622505600  # June 1, 2021
 
 async def delete_one_photo(page: Page, url: str, delay: float = 4.0) -> str:
     """Navigate to a photo URL and delete it.
-    Returns: 'deleted', 'skipped', or 'error'.
+    Returns: 'deleted', 'in_album', 'skipped', or 'error'.
     """
     try:
         response = await page.goto(url, wait_until="networkidle", timeout=30000)
@@ -24,6 +24,21 @@ async def delete_one_photo(page: Page, url: str, delay: float = 4.0) -> str:
             return "skipped"
 
         await asyncio.sleep(delay / 2)
+
+        # Open info panel and check for album membership
+        await page.keyboard.press("i")
+        await asyncio.sleep(2.0)
+
+        album_el = await page.query_selector(".KlIBpb > .wiOkb")
+        if album_el:
+            log.warning(f"In album per browser check (DB missed it), skipping: {url}")
+            await page.keyboard.press("i")
+            await asyncio.sleep(0.5)
+            return "in_album"
+
+        # Close info panel
+        await page.keyboard.press("i")
+        await asyncio.sleep(0.5)
 
         # Delete: press '#' then Enter
         await page.keyboard.press("#")
@@ -101,6 +116,11 @@ async def run_deleter(
                     db.mark_deleted(photo_id)
                     deleted += 1
                     log.info(f"Deleted: {title}")
+                elif result == "in_album":
+                    # Browser confirms album membership despite DB saying otherwise —
+                    # mark it so we don't try again
+                    db.mark_in_album(photo_id)
+                    skipped += 1
                 elif result == "skipped":
                     skipped += 1
                 elif result == "error":

@@ -201,6 +201,13 @@ class Database:
             (cutoff_ts, limit),
         ).fetchall()
 
+    def mark_in_album(self, photo_id: int):
+        """Mark a photo as in_album=1 (browser confirmed, DB was wrong)."""
+        self.db.execute(
+            "UPDATE photos SET in_album = 1 WHERE id = ?",
+            (photo_id,),
+        )
+
     def mark_deleted(self, photo_id: int):
         self.db.execute(
             "UPDATE photos SET deleted = 1 WHERE id = ?",
