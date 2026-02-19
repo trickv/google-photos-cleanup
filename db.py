@@ -222,6 +222,7 @@ class Database:
         q = self.db.execute
 
         total = q("SELECT COUNT(*), COALESCE(SUM(file_size),0) FROM photos").fetchone()
+        missing_file = q("SELECT COUNT(*) FROM photos WHERE file_path IS NULL").fetchone()[0]
         in_album = q("SELECT COUNT(*), COALESCE(SUM(file_size),0) FROM photos WHERE in_album=1").fetchone()
         not_in_album = q("SELECT COUNT(*), COALESCE(SUM(file_size),0) FROM photos WHERE in_album=0").fetchone()
 
@@ -278,6 +279,7 @@ class Database:
 
         return {
             "total": total,
+            "missing_file": missing_file,
             "in_album": in_album,
             "not_in_album": not_in_album,
             "before_cutoff": before_cutoff,

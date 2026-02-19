@@ -95,38 +95,56 @@ class ImmichClient:
         )
         return total_checked, total_found
 
-    def upload_photo(self, file_path: str) -> bool:
+    def upload_photo(self, file_path: str, photo_taken_ts: int | None = None,
+                     retries: int = 3) -> bool:
         """Upload a single photo to Immich."""
         path = Path(file_path)
         if not path.exists():
             log.warning(f"File not found: {file_path}")
             return False
 
-        with open(path, "rb") as f:
-            resp = self.session.post(
-                f"{self.base_url}/api/assets",
-                files={"assetData": (path.name, f)},
-                data={"deviceAssetId": f"{path.name}-{path.stat().st_size}",
-                      "deviceId": "photos-cleanup",
-                      "fileCreatedAt": datetime.now(tz=timezone.utc).isoformat(),
-                      "fileModifiedAt": datetime.fromtimestamp(
-                          path.stat().st_mtime, tz=timezone.utc
-                      ).isoformat()},
-            )
+        stat = path.stat()
+        file_created_at = (
+            datetime.fromtimestamp(photo_taken_ts, tz=timezone.utc).isoformat()
+            if photo_taken_ts
+            else datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc).isoformat()
+        )
+        file_modified_at = datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc).isoformat()
 
-        if resp.status_code in (200, 201):
-            return True
-        else:
-            log.warning(f"Upload failed for {file_path}: {resp.status_code} {resp.text}")
-            return False
+        for attempt in range(1, retries + 1):
+            try:
+                with open(path, "rb") as f:
+                    resp = self.session.post(
+                        f"{self.base_url}/api/assets",
+                        files={"assetData": (path.name, f)},
+                        data={"deviceAssetId": f"{path.name}-{stat.st_size}",
+                              "deviceId": "photos-cleanup",
+                              "fileCreatedAt": file_created_at,
+                              "fileModifiedAt": file_modified_at},
+                        timeout=120,
+                    )
+                if resp.status_code in (200, 201):
+                    return True
+                log.warning(f"Upload failed for {path.name}: {resp.status_code} {resp.text[:200]}")
+                return False
+            except Exception as e:
+                log.warning(f"Upload attempt {attempt}/{retries} failed for {path.name}: {e}")
+                if attempt == retries:
+                    return False
 
-    def upload_missing(self, cutoff_ts: int = CUTOFF_TS, batch_size: int = 100):
+        return False
+
+    def upload_missing(self, cutoff_ts: int = CUTOFF_TS, batch_size: int = 100,
+                       limit: int | None = None):
         """Upload photos not found in Immich."""
         total_uploaded = 0
         total_failed = 0
 
         while True:
-            photos = self.db.get_upload_candidates(cutoff_ts, limit=batch_size)
+            remaining = (limit - total_uploaded - total_failed) if limit else batch_size
+            if remaining <= 0:
+                break
+            photos = self.db.get_upload_candidates(cutoff_ts, limit=min(batch_size, remaining))
             if not photos:
                 break
 
@@ -135,7 +153,7 @@ class ImmichClient:
                     log.warning(f"No file path for {title}, skipping")
                     continue
 
-                if self.upload_photo(file_path):
+                if self.upload_photo(file_path, photo_taken_ts=photo_taken_ts):
                     self.db.mark_uploaded(photo_id)
                     total_uploaded += 1
                     log.info(f"  Uploaded: {title}")
@@ -144,6 +162,9 @@ class ImmichClient:
 
                 if total_uploaded % 50 == 0 and total_uploaded > 0:
                     log.info(f"  ...{total_uploaded} uploaded, {total_failed} failed")
+
+                if limit and (total_uploaded + total_failed) >= limit:
+                    break
 
             self.db.commit()
 

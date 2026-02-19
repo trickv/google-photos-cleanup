@@ -76,9 +76,13 @@ def cmd_status(args, config: dict, db: Database):
     after_alb_count, after_alb_size = s["after_in_album"]
     after_noalb_count, after_noalb_size = s["after_not_album"]
 
+    missing_file = s["missing_file"]
+
     print(f"\n=== Library Overview ===")
     print(f"Total unique photos: {fmt_count(total_count)}")
     print(f"Total size: {fmt_size(total_size)}")
+    if missing_file:
+        print(f"  *** {fmt_count(missing_file)} sidecar(s) with no matching file on disk (truncated Takeout filename?)")
     print()
     print(f"  In albums:     {fmt_count(album_count):>8}  ({fmt_size(album_size):>8})  — preserved")
     print(f"  Not in albums: {fmt_count(no_album_count):>8}  ({fmt_size(no_album_size):>8})  — deletion candidates")
@@ -147,7 +151,7 @@ def cmd_upload(args, config: dict, db: Database):
     cutoff = config.get("cutoff_ts", CUTOFF_TS)
 
     log.info("=== Uploading missing photos to Immich ===")
-    immich.upload_missing(cutoff_ts=cutoff)
+    immich.upload_missing(cutoff_ts=cutoff, limit=args.limit)
     print()
     cmd_status(args, config, db)
 
@@ -193,7 +197,9 @@ def main():
                                help="Reset all in_immich flags before verifying")
 
     # upload
-    subparsers.add_parser("upload", help="Upload missing photos to Immich")
+    upload_parser = subparsers.add_parser("upload", help="Upload missing photos to Immich")
+    upload_parser.add_argument("--limit", type=int, default=None,
+                               help="Maximum number of photos to attempt")
 
     # delete
     delete_parser = subparsers.add_parser("delete", help="Delete photos via browser")
