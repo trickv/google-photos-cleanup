@@ -7,4 +7,6 @@ dependencies = [
     "pyyaml",
     "requests",
     "playwright",
+    "imagehash>=4.3.2",
+    "pillow>=12.1.1",
 ]

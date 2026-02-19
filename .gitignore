@@ -3,6 +3,8 @@ credentials.json
 token.json
 immich.key
 *.db
+*.db.*
+vnc/pass
 __pycache__/
 .venv/
 config.yaml
