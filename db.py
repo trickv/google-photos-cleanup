@@ -187,7 +187,7 @@ class Database:
 
     # -- Deletion --
 
-    def get_ready_to_delete(self, cutoff_ts: int, limit: int = 100):
+    def get_ready_to_delete(self, cutoff_ts: int, limit: int = 100, offset: int = 0):
         """Get photos ready for deletion."""
         return self.db.execute(
             """SELECT id, url, title, photo_taken_ts
@@ -197,8 +197,8 @@ class Database:
                  AND deleted = 0
                  AND url IS NOT NULL
                  AND photo_taken_ts >= ?
-               LIMIT ?""",
-            (cutoff_ts, limit),
+               LIMIT ? OFFSET ?""",
+            (cutoff_ts, limit, offset),
         ).fetchall()
 
     def mark_in_album(self, photo_id: int):

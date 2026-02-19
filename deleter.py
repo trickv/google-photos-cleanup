@@ -13,12 +13,13 @@ log = logging.getLogger(__name__)
 CUTOFF_TS = 1622505600  # June 1, 2021
 
 
-async def delete_one_photo(page: Page, url: str, delay: float = 4.0) -> str:
-    """Navigate to a photo URL and delete it.
+async def delete_one_photo(page: Page, url: str, delay: float = 4.0,
+                           dry_run: bool = False) -> str:
+    """Navigate to a photo URL, check album membership, and delete (unless dry_run).
     Returns: 'deleted', 'in_album', 'skipped', or 'error'.
     """
     try:
-        response = await page.goto(url, wait_until="networkidle", timeout=30000)
+        response = await page.goto(url, wait_until="load", timeout=30000)
         if response and response.status != 200:
             log.warning(f"Got status {response.status} for {url}")
             return "skipped"
@@ -29,9 +30,9 @@ async def delete_one_photo(page: Page, url: str, delay: float = 4.0) -> str:
         await page.keyboard.press("i")
         await asyncio.sleep(2.0)
 
-        album_el = await page.query_selector(".KlIBpb > .wiOkb")
+        album_el = await page.query_selector(".KlIBpb > ul.cdLvR")
         if album_el:
-            log.warning(f"In album per browser check (DB missed it), skipping: {url}")
+            log.warning(f"In album per browser check (DB missed it): {url}")
             await page.keyboard.press("i")
             await asyncio.sleep(0.5)
             return "in_album"
@@ -39,6 +40,9 @@ async def delete_one_photo(page: Page, url: str, delay: float = 4.0) -> str:
         # Close info panel
         await page.keyboard.press("i")
         await asyncio.sleep(0.5)
+
+        if dry_run:
+            return "deleted"
 
         # Delete: press '#' then Enter
         await page.keyboard.press("#")
@@ -67,15 +71,7 @@ async def run_deleter(
     and signed into the target Google account.
     """
     if dry_run:
-        log.info("DRY RUN mode — not actually deleting anything")
-        photos = db.get_ready_to_delete(cutoff_ts, limit=limit or 999999)
-        log.info(f"Would delete {len(photos)} photos")
-        for pid, url, title, pts in photos[:10]:
-            log.info(f"  Would delete: {title} ({url})")
-        if len(photos) > 10:
-            log.info(f"  ... and {len(photos) - 10} more")
-        return
-
+        log.info("DRY RUN — will open photos and check album status but not delete")
     async with async_playwright() as p:
         browser = await p.chromium.connect_over_cdp(
             f"http://localhost:{chrome_port}"
@@ -88,13 +84,14 @@ async def run_deleter(
         skipped = 0
         errors = 0
 
+        processed = 0
         while True:
-            if limit and deleted >= limit:
-                log.info(f"Reached limit of {limit} deletions.")
+            if limit and processed >= limit:
+                log.info(f"Reached limit of {limit}.")
                 break
 
-            batch_limit = min(parallel_tabs, (limit - deleted) if limit else parallel_tabs)
-            batch = db.get_ready_to_delete(cutoff_ts, limit=batch_limit)
+            batch_limit = min(parallel_tabs, (limit - processed) if limit else parallel_tabs)
+            batch = db.get_ready_to_delete(cutoff_ts, limit=batch_limit, offset=processed if dry_run else 0)
             if not batch:
                 log.info("No more photos to delete.")
                 break
@@ -106,31 +103,35 @@ async def run_deleter(
 
             results = await asyncio.gather(
                 *[
-                    delete_one_photo(page, url, delay_per_photo)
+                    delete_one_photo(page, url, delay_per_photo, dry_run=dry_run)
                     for _, page, url, _ in tasks
                 ]
             )
 
             for (photo_id, page, url, title), result in zip(tasks, results):
                 if result == "deleted":
-                    db.mark_deleted(photo_id)
+                    if not dry_run:
+                        db.mark_deleted(photo_id)
                     deleted += 1
-                    log.info(f"Deleted: {title}")
+                    log.info(f"{'[DRY RUN] ' if dry_run else ''}Would delete: {title}" if dry_run else f"Deleted: {title}")
                 elif result == "in_album":
-                    # Browser confirms album membership despite DB saying otherwise —
-                    # mark it so we don't try again
-                    db.mark_in_album(photo_id)
+                    if not dry_run:
+                        # Browser confirms album membership despite DB saying otherwise —
+                        # mark it so we don't try again
+                        db.mark_in_album(photo_id)
                     skipped += 1
+                    log.info(f"{'[DRY RUN] ' if dry_run else ''}In album, skipped: {title}")
                 elif result == "skipped":
                     skipped += 1
                 elif result == "error":
                     errors += 1
+                processed += 1
 
                 await page.close()
 
             db.commit()
 
-            if deleted % 50 == 0 and deleted > 0:
+            if processed % 50 == 0 and processed > 0:
                 log.info(
                     f"Progress: {deleted} deleted, {skipped} skipped, {errors} errors"
                 )
