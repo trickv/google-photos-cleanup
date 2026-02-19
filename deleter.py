@@ -32,7 +32,7 @@ async def delete_one_photo(page: Page, url: str, delay: float = 4.0,
 
         # Check: free storage (pre-June 2021, doesn't count against quota)
         free_el = await page.query_selector(".poqnhe")
-        if free_el:
+        if free_el and await free_el.is_visible():
             log.warning(f"Free storage item (doesn't count against quota): {url}")
             await page.keyboard.press("i")
             await asyncio.sleep(0.5)
@@ -40,7 +40,7 @@ async def delete_one_photo(page: Page, url: str, delay: float = 4.0,
 
         # Check: in album
         album_el = await page.query_selector(".KlIBpb > ul.cdLvR")
-        if album_el:
+        if album_el and await album_el.is_visible():
             log.warning(f"In album per browser check (DB missed it): {url}")
             await page.keyboard.press("i")
             await asyncio.sleep(0.5)
