@@ -44,12 +44,20 @@ class Database:
                 value TEXT
             );
 
+
             CREATE INDEX IF NOT EXISTS idx_photos_title ON photos(title);
             CREATE INDEX IF NOT EXISTS idx_photos_in_album ON photos(in_album);
             CREATE INDEX IF NOT EXISTS idx_photos_in_immich ON photos(in_immich);
             CREATE INDEX IF NOT EXISTS idx_photos_deleted ON photos(deleted);
             CREATE INDEX IF NOT EXISTS idx_album_photos_photo ON album_photos(photo_id);
         """)
+        self.db.commit()
+        # Migrate: add delete_skipped columns if not present
+        cols = {row[1] for row in self.db.execute("PRAGMA table_info(photos)")}
+        if "delete_skipped" not in cols:
+            self.db.execute("ALTER TABLE photos ADD COLUMN delete_skipped INTEGER DEFAULT 0")
+        if "why_delete_skipped" not in cols:
+            self.db.execute("ALTER TABLE photos ADD COLUMN why_delete_skipped TEXT DEFAULT NULL")
         self.db.commit()
 
     def commit(self):
@@ -195,11 +203,19 @@ class Database:
                WHERE in_album = 0
                  AND in_immich = 1
                  AND deleted = 0
+                 AND delete_skipped = 0
                  AND url IS NOT NULL
                  AND photo_taken_ts >= ?
                LIMIT ? OFFSET ?""",
             (cutoff_ts, limit, offset),
         ).fetchall()
+
+    def mark_skip(self, photo_id: int, reason: str):
+        """Mark a photo as skipped with a reason (will not be retried for deletion)."""
+        self.db.execute(
+            "UPDATE photos SET delete_skipped = 1, why_delete_skipped = ? WHERE id = ?",
+            (reason, photo_id),
+        )
 
     def mark_in_album(self, photo_id: int):
         """Mark a photo as in_album=1 (browser confirmed, DB was wrong)."""
@@ -248,9 +264,15 @@ class Database:
             (cutoff_ts,)
         ).fetchone()
         verified = q(
-            "SELECT COUNT(*), COALESCE(SUM(file_size),0) FROM photos WHERE in_album=0 AND in_immich=1 AND deleted=0 AND photo_taken_ts >= ?",
+            "SELECT COUNT(*), COALESCE(SUM(file_size),0) FROM photos WHERE in_album=0 AND in_immich=1 AND deleted=0 AND delete_skipped=0 AND photo_taken_ts >= ?",
             (cutoff_ts,)
         ).fetchone()
+        skipped_rows = q(
+            """SELECT why_delete_skipped, COUNT(*), COALESCE(SUM(file_size),0)
+               FROM photos WHERE delete_skipped=1 AND photo_taken_ts >= ?
+               GROUP BY why_delete_skipped""",
+            (cutoff_ts,)
+        ).fetchall()
         not_in_immich = q(
             "SELECT COUNT(*), COALESCE(SUM(file_size),0) FROM photos WHERE in_album=0 AND in_immich=0 AND deleted=0 AND photo_taken_ts >= ?",
             (cutoff_ts,)
@@ -287,6 +309,7 @@ class Database:
         return {
             "total": total,
             "missing_file": missing_file,
+            "skipped_rows": skipped_rows,
             "in_album": in_album,
             "not_in_album": not_in_album,
             "before_cutoff": before_cutoff,

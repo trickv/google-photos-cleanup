@@ -77,6 +77,7 @@ def cmd_status(args, config: dict, db: Database):
     after_noalb_count, after_noalb_size = s["after_not_album"]
 
     missing_file = s["missing_file"]
+    skipped_rows = s["skipped_rows"]
 
     print(f"\n=== Library Overview ===")
     print(f"Total unique photos: {fmt_count(total_count)}")
@@ -96,6 +97,12 @@ def cmd_status(args, config: dict, db: Database):
     print(f"  Not in Immich:       {fmt_count(noim_count):>8}  ({fmt_size(noim_size):>8}) — need upload first")
     print(f"  Unchecked:           {fmt_count(unch_count):>8}  ({fmt_size(unch_size):>8})")
     print(f"  Already deleted:     {fmt_count(del_count):>8}  ({fmt_size(del_size):>8})")
+    if skipped_rows:
+        print(f"  Skipped (browser):")
+        reasons = {"free_storage": "free storage item", "in_album_browser": "in album (browser caught)"}
+        for reason, count, size in skipped_rows:
+            label = reasons.get(reason, reason)
+            print(f"    {label:<30} {fmt_count(count):>6}  ({fmt_size(size):>8})")
 
     print(f"\n=== Before June 2021 (free storage, never deleted) ===")
     print(f"  Total:         {fmt_count(before_count):>8} photos   {fmt_size(before_size):>8}")

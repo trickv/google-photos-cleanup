@@ -16,7 +16,7 @@ CUTOFF_TS = 1622505600  # June 1, 2021
 async def delete_one_photo(page: Page, url: str, delay: float = 4.0,
                            dry_run: bool = False) -> str:
     """Navigate to a photo URL, check album membership, and delete (unless dry_run).
-    Returns: 'deleted', 'in_album', 'skipped', or 'error'.
+    Returns: 'deleted', 'in_album', 'free_storage', 'skipped', or 'error'.
     """
     try:
         response = await page.goto(url, wait_until="load", timeout=30000)
@@ -26,10 +26,19 @@ async def delete_one_photo(page: Page, url: str, delay: float = 4.0,
 
         await asyncio.sleep(delay / 2)
 
-        # Open info panel and check for album membership
+        # Open info panel
         await page.keyboard.press("i")
         await asyncio.sleep(2.0)
 
+        # Check: free storage (pre-June 2021, doesn't count against quota)
+        free_el = await page.query_selector(".poqnhe")
+        if free_el:
+            log.warning(f"Free storage item (doesn't count against quota): {url}")
+            await page.keyboard.press("i")
+            await asyncio.sleep(0.5)
+            return "free_storage"
+
+        # Check: in album
         album_el = await page.query_selector(".KlIBpb > ul.cdLvR")
         if album_el:
             log.warning(f"In album per browser check (DB missed it): {url}")
@@ -114,11 +123,15 @@ async def run_deleter(
                         db.mark_deleted(photo_id)
                     deleted += 1
                     log.info(f"{'[DRY RUN] ' if dry_run else ''}Would delete: {title}" if dry_run else f"Deleted: {title}")
+                elif result == "free_storage":
+                    if not dry_run:
+                        db.mark_skip(photo_id, "free_storage")
+                    skipped += 1
+                    log.info(f"{'[DRY RUN] ' if dry_run else ''}Free storage, skipped: {title}")
                 elif result == "in_album":
                     if not dry_run:
-                        # Browser confirms album membership despite DB saying otherwise —
-                        # mark it so we don't try again
                         db.mark_in_album(photo_id)
+                        db.mark_skip(photo_id, "in_album_browser")
                     skipped += 1
                     log.info(f"{'[DRY RUN] ' if dry_run else ''}In album, skipped: {title}")
                 elif result == "skipped":
