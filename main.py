@@ -53,8 +53,6 @@ def fmt_count(n: int) -> str:
 def cmd_scan(args, config: dict, db: Database):
     log.info(f"Scanning Takeout archive: {args.takeout_path}")
     scan_takeout(args.takeout_path, db)
-    print()
-    cmd_status(args, config, db)
 
 
 def cmd_status(args, config: dict, db: Database):
@@ -149,8 +147,6 @@ def cmd_verify(args, config: dict, db: Database):
 
     log.info("=== Verifying deletion candidates against Immich ===")
     immich.verify_all(cutoff_ts=cutoff, tolerance_seconds=tolerance)
-    print()
-    cmd_status(args, config, db)
 
 
 def cmd_upload(args, config: dict, db: Database):
@@ -159,8 +155,6 @@ def cmd_upload(args, config: dict, db: Database):
 
     log.info("=== Uploading missing photos to Immich ===")
     immich.upload_missing(cutoff_ts=cutoff, limit=args.limit)
-    print()
-    cmd_status(args, config, db)
 
 
 def cmd_delete(args, config: dict, db: Database):
@@ -183,8 +177,6 @@ def cmd_delete(args, config: dict, db: Database):
             photo_ids=photo_ids,
         )
     )
-    print()
-    cmd_status(args, config, db)
 
 
 def main():
