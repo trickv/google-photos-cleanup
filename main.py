@@ -169,17 +169,18 @@ def cmd_delete(args, config: dict, db: Database):
 
     dry_run = args.dry_run if hasattr(args, "dry_run") else deletion_cfg.get("dry_run", True)
     limit = args.limit if hasattr(args, "limit") else None
+    photo_ids = args.ids if hasattr(args, "ids") else None
 
     log.info("=== Deleting photos ===")
     asyncio.run(
         run_deleter(
             db=db,
             cutoff_ts=cutoff,
-            parallel_tabs=deletion_cfg.get("parallel_tabs", 3),
             delay_per_photo=deletion_cfg.get("delay_per_photo", 4.0),
             chrome_port=deletion_cfg.get("chrome_remote_port", 9222),
             dry_run=dry_run,
             limit=limit,
+            photo_ids=photo_ids,
         )
     )
     print()
@@ -214,6 +215,8 @@ def main():
                                help="Show what would be deleted without deleting")
     delete_parser.add_argument("--limit", type=int, default=None,
                                help="Maximum number of photos to delete")
+    delete_parser.add_argument("--ids", type=int, nargs="+", default=None,
+                               help="Specific photo IDs (DB primary keys) to process")
 
     args = parser.parse_args()
     config = load_config(args.config)

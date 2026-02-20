@@ -1,4 +1,4 @@
-"""Playwright-based Google Photos deleter with multi-tab support."""
+"""Playwright-based Google Photos deleter."""
 
 import asyncio
 import logging
@@ -26,21 +26,42 @@ async def delete_one_photo(page: Page, url: str, delay: float = 4.0,
 
         await asyncio.sleep(delay / 2)
 
-        # Open info panel
+        # Open info panel — bring tab to front to ensure keyboard focus
+        await page.bring_to_front()
+        await asyncio.sleep(0.3)
         await page.keyboard.press("i")
         await asyncio.sleep(2.0)
 
-        # Check: free storage (pre-June 2021, doesn't count against quota)
-        free_el = await page.query_selector(".poqnhe")
-        if free_el and await free_el.is_visible():
-            log.warning(f"Free storage item (doesn't count against quota): {url}")
-            await page.keyboard.press("i")
-            await asyncio.sleep(0.5)
-            return "free_storage"
+        # Find the visible info panel to scope our checks
+        # (SPA leaves stale hidden panels from previous navigations)
+        visible_panel = None
+        panels = await page.query_selector_all(".y1qTyb")
+        for panel in panels:
+            if await panel.is_visible():
+                visible_panel = panel
+                break
 
-        # Check: in album
-        album_el = await page.query_selector(".KlIBpb > ul.cdLvR")
-        if album_el and await album_el.is_visible():
+        # Check: free storage (pre-June 2021, doesn't count against quota)
+        # Text-based check is more reliable than .poqnhe selector visibility
+        if visible_panel:
+            text = await visible_panel.text_content()
+            if text and "doesn't take up space" in text.lower():
+                log.warning(f"Free storage item (doesn't count against quota): {url}")
+                await page.keyboard.press("i")
+                await asyncio.sleep(0.5)
+                return "free_storage"
+
+        # Check: in album (page-level query — album list is outside .y1qTyb panel).
+        # Playwright is_visible() fails on these elements (custom C-WIZ tags with
+        # display:inline), so use bounding rect size to distinguish real vs stale.
+        in_album = await page.evaluate("""() => {
+            for (const el of document.querySelectorAll('ul.cdLvR')) {
+                const r = el.getBoundingClientRect();
+                if (r.width > 0 && r.height > 0) return true;
+            }
+            return false;
+        }""")
+        if in_album:
             log.warning(f"In album per browser check (DB missed it): {url}")
             await page.keyboard.press("i")
             await asyncio.sleep(0.5)
@@ -69,13 +90,13 @@ async def delete_one_photo(page: Page, url: str, delay: float = 4.0,
 async def run_deleter(
     db: Database,
     cutoff_ts: int = CUTOFF_TS,
-    parallel_tabs: int = 3,
     delay_per_photo: float = 4.0,
     chrome_port: int = 9222,
     dry_run: bool = True,
     limit: Optional[int] = None,
+    photo_ids: Optional[list[int]] = None,
 ):
-    """Connect to Chrome and delete photos using multiple tabs.
+    """Connect to Chrome and delete photos one at a time.
     Chrome must be running with --remote-debugging-port=<chrome_port>
     and signed into the target Google account.
     """
@@ -88,67 +109,73 @@ async def run_deleter(
         log.info(f"Connected to Chrome on port {chrome_port}")
 
         context = browser.contexts[0]
+        page = await context.new_page()
 
         deleted = 0
         skipped = 0
         errors = 0
 
+        # If specific IDs provided, fetch them directly
+        if photo_ids:
+            placeholders = ",".join("?" * len(photo_ids))
+            rows = db.db.execute(
+                f"SELECT id, url, title, photo_taken_ts FROM photos WHERE id IN ({placeholders})",
+                photo_ids,
+            ).fetchall()
+        else:
+            rows = None
+
         processed = 0
+        offset = 0
         while True:
             if limit and processed >= limit:
                 log.info(f"Reached limit of {limit}.")
                 break
 
-            batch_limit = min(parallel_tabs, (limit - processed) if limit else parallel_tabs)
-            batch = db.get_ready_to_delete(cutoff_ts, limit=batch_limit, offset=processed if dry_run else 0)
-            if not batch:
-                log.info("No more photos to delete.")
-                break
+            if photo_ids:
+                if processed >= len(rows):
+                    break
+                photo_id, url, title, photo_taken_ts = rows[processed]
+            else:
+                batch = db.get_ready_to_delete(cutoff_ts, limit=1, offset=offset if dry_run else 0)
+                if not batch:
+                    log.info("No more photos to delete.")
+                    break
+                photo_id, url, title, photo_taken_ts = batch[0]
 
-            tasks = []
-            for photo_id, url, title, photo_taken_ts in batch:
-                page = await context.new_page()
-                tasks.append((photo_id, page, url, title))
+            result = await delete_one_photo(page, url, delay_per_photo, dry_run=dry_run)
 
-            results = await asyncio.gather(
-                *[
-                    delete_one_photo(page, url, delay_per_photo, dry_run=dry_run)
-                    for _, page, url, _ in tasks
-                ]
-            )
+            if result == "deleted":
+                if not dry_run:
+                    db.mark_deleted(photo_id)
+                deleted += 1
+                log.info(f"{'[DRY RUN] ' if dry_run else ''}Would delete: {title}" if dry_run else f"Deleted: {title}")
+            elif result == "free_storage":
+                if not dry_run:
+                    db.mark_skip(photo_id, "free_storage")
+                skipped += 1
+                log.info(f"{'[DRY RUN] ' if dry_run else ''}Free storage, skipped: {title}")
+            elif result == "in_album":
+                if not dry_run:
+                    db.mark_in_album(photo_id)
+                    db.mark_skip(photo_id, "in_album_browser")
+                skipped += 1
+                log.info(f"{'[DRY RUN] ' if dry_run else ''}In album, skipped: {title}")
+            elif result == "skipped":
+                skipped += 1
+            elif result == "error":
+                errors += 1
 
-            for (photo_id, page, url, title), result in zip(tasks, results):
-                if result == "deleted":
-                    if not dry_run:
-                        db.mark_deleted(photo_id)
-                    deleted += 1
-                    log.info(f"{'[DRY RUN] ' if dry_run else ''}Would delete: {title}" if dry_run else f"Deleted: {title}")
-                elif result == "free_storage":
-                    if not dry_run:
-                        db.mark_skip(photo_id, "free_storage")
-                    skipped += 1
-                    log.info(f"{'[DRY RUN] ' if dry_run else ''}Free storage, skipped: {title}")
-                elif result == "in_album":
-                    if not dry_run:
-                        db.mark_in_album(photo_id)
-                        db.mark_skip(photo_id, "in_album_browser")
-                    skipped += 1
-                    log.info(f"{'[DRY RUN] ' if dry_run else ''}In album, skipped: {title}")
-                elif result == "skipped":
-                    skipped += 1
-                elif result == "error":
-                    errors += 1
-                processed += 1
-
-                await page.close()
-
+            processed += 1
+            offset += 1
             db.commit()
 
-            if processed % 50 == 0 and processed > 0:
+            if processed % 50 == 0:
                 log.info(
                     f"Progress: {deleted} deleted, {skipped} skipped, {errors} errors"
                 )
 
+        await page.close()
         log.info(
             f"Done. {deleted} deleted, {skipped} skipped, {errors} errors."
         )
