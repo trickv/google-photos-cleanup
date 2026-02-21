@@ -1,6 +1,8 @@
 # Photos Cleanup
 
-Cleans up Google Photos storage by deleting non-album photos that are safely backed up in Immich. Uses Google Takeout archives as the data source (the Photos Library API was deprecated March 2025).
+Cleans up Google Photos storage by deleting non-album photos that are safely backed up in Immich. Uses Google Takeout archives as the data source (the Photos Library API was deprecated March 2025); uses Chrome DevTools to delete individual photos from Google.
+
+This is a rewrite of the process I built years ago: https://github.com/trickv/google-photos-mass-delete-by-url
 
 ## Setup
 
