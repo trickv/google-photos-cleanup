@@ -26,6 +26,21 @@ async def delete_one_photo(page: Page, url: str, delay: float = 4.0,
 
         await asyncio.sleep(delay / 2)
 
+        # Validate we're actually on a Google Photos photo page.
+        # After a reboot or session expiry, the browser may redirect to a
+        # login screen — blindly pressing keyboard shortcuts there would
+        # do nothing while we falsely mark photos as deleted.
+        current_url = page.url
+        if "photos.google.com/photo/" not in current_url:
+            log.critical(
+                f"NOT on a photo page after navigation! Current URL: {current_url} "
+                f"(expected photos.google.com/photo/). Aborting."
+            )
+            raise RuntimeError(
+                f"Browser is not on a photo page (url: {current_url}). "
+                "Possible login screen or redirect. Aborting to prevent false deletions."
+            )
+
         # Open info panel — bring tab to front to ensure keyboard focus
         await page.bring_to_front()
         await asyncio.sleep(0.3)
@@ -82,6 +97,8 @@ async def delete_one_photo(page: Page, url: str, delay: float = 4.0,
 
         return "deleted"
 
+    except RuntimeError:
+        raise  # Fatal errors (e.g. not on photo page) must propagate
     except Exception as e:
         log.error(f"Error deleting {url}: {e}")
         return "error"
@@ -149,18 +166,18 @@ async def run_deleter(
                 if not dry_run:
                     db.mark_deleted(photo_id)
                 deleted += 1
-                log.info(f"{'[DRY RUN] ' if dry_run else ''}Would delete: {title}" if dry_run else f"Deleted: {title}")
+                log.info(f"{'[DRY RUN] ' if dry_run else ''}Would delete: {title} (id={photo_id})" if dry_run else f"Deleted: {title} (id={photo_id})")
             elif result == "free_storage":
                 if not dry_run:
                     db.mark_skip(photo_id, "free_storage")
                 skipped += 1
-                log.info(f"{'[DRY RUN] ' if dry_run else ''}Free storage, skipped: {title}")
+                log.info(f"{'[DRY RUN] ' if dry_run else ''}Free storage, skipped: {title} (id={photo_id})")
             elif result == "in_album":
                 if not dry_run:
                     db.mark_in_album(photo_id)
                     db.mark_skip(photo_id, "in_album_browser")
                 skipped += 1
-                log.info(f"{'[DRY RUN] ' if dry_run else ''}In album, skipped: {title}")
+                log.info(f"{'[DRY RUN] ' if dry_run else ''}In album, skipped: {title} (id={photo_id})")
             elif result == "skipped":
                 skipped += 1
             elif result == "error":
